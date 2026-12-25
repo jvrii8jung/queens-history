@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>История</title>
+<title>История Королевы</title>
 <style>
   * { margin:0; padding:0; box-sizing:border-box; }
   body { background:#0b0812; color:#e8d5a3; font-family:Georgia,"Times New Roman",serif; min-height:100vh; }
@@ -19,6 +19,14 @@
   .btn:active { transform:translateY(1px); }
   .btn.small { font-size:14px; padding:8px 18px; }
   .btn.ghost { border-color:#8a6a30; color:#d8c188; }
+
+  #muteBtn {
+    position:fixed; top:12px; right:14px; z-index:60;
+    background:rgba(26,18,8,0.75); border:2px solid #8a6a30; color:#ffe9a8;
+    font-size:18px; width:44px; height:44px; border-radius:50%; cursor:pointer;
+    transition:.2s; line-height:1;
+  }
+  #muteBtn:hover { border-color:#f2d060; box-shadow:0 0 12px rgba(201,162,39,.4); }
 
   /* ===== интро ===== */
   #intro { position:fixed; inset:0; overflow:hidden; background:#000; }
@@ -84,6 +92,8 @@
 </head>
 <body>
 
+<button id="muteBtn" title="Звук вкл/выкл">🔊</button>
+
 <div id="intro">
   <canvas id="introBg"></canvas>
   <div id="introFade"></div>
@@ -143,20 +153,180 @@
 const $ = id => document.getElementById(id);
 function show(id){ ["intro","story","castle","build","wash","final"].forEach(s=>$(s).classList.add("hidden")); $(id).classList.remove("hidden"); window.scrollTo(0,0); }
 
-let AC=null;
-function beep(f=440,d=0.08,type="square",v=0.04){
+/* ================= ЗВУК =================
+   Иерархия громкости: музыка (громко) > события (нашёл часть, победа) > клики (тихо) */
+let AC=null, master=null;
+let muted=false;
+try{ muted = localStorage.getItem("fq_muted")==="1"; }catch(e){}
+
+function ensureAudio(){
+  AC = AC || new (window.AudioContext||window.webkitAudioContext)();
+  if(!master){
+    master = AC.createGain();
+    master.gain.value = muted ? 0 : 2.0;
+    master.connect(AC.destination);
+  }
+  if(AC.state==="suspended") AC.resume();
+}
+
+function beep(f=440,d=0.08,type="square",v=0.09){
   try{
-    AC = AC || new (window.AudioContext||window.webkitAudioContext)();
+    ensureAudio();
     const o=AC.createOscillator(), g=AC.createGain();
     o.type=type; o.frequency.value=f; g.gain.value=v;
-    o.connect(g); g.connect(AC.destination);
+    o.connect(g); g.connect(master);
     o.start(); o.stop(AC.currentTime+d);
   }catch(e){}
 }
-function chord(){ [523,659,784,1047].forEach((f,i)=>setTimeout(()=>beep(f,0.35,"triangle",0.06), i*140)); }
+function chord(){ [523,659,784,1047].forEach((f,i)=>setTimeout(()=>beep(f,0.35,"triangle",0.12), i*140)); }
 
-/* ================= ПЕЧАТНАЯ МАШИНКА ================= */
-function typeHTML(el, html, speed, done){
+/* ---- ПОБЕДНАЯ МЕЛОДИЯ: фанфары ---- */
+function victoryNote(f,t,dur,v,type){
+  try{
+    ensureAudio();
+    const now=AC.currentTime+t;
+    const o=AC.createOscillator(), g=AC.createGain();
+    o.type=type||"triangle"; o.frequency.value=f;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(v, now+0.02);
+    g.gain.setValueAtTime(v, now+dur*0.7);
+    g.gain.exponentialRampToValueAtTime(0.0001, now+dur);
+    o.connect(g); g.connect(master);
+    o.start(now); o.stop(now+dur+0.05);
+  }catch(e){}
+}
+function victoryTune(){
+  // торжественный мотив: до-ми-соль-до(вв) — соль-ми — финальный аккорд
+  const seq=[
+    [523.25, 0.00, 0.22],  // до
+    [659.25, 0.22, 0.22],  // ми
+    [783.99, 0.44, 0.22],  // соль
+    [1046.50, 0.66, 0.50], // до (октава выше) — держится
+    [783.99, 1.22, 0.20],  // соль
+    [659.25, 1.44, 0.20],  // ми
+    [783.99, 1.66, 0.30],  // соль — подъём
+    [1046.50, 1.98, 0.90], // до — финальная нота
+  ];
+  seq.forEach(([f,t,d])=>{
+    victoryNote(f, t, d, 0.16, "triangle");
+    victoryNote(f*2, t, d, 0.05, "square");     // яркость сверху
+    victoryNote(f/2, t, d+0.1, 0.10, "sine");   // бас для солидности
+  });
+  // финальный мажорный аккорд
+  [1046.50, 1318.51, 1567.98].forEach((f,i)=>victoryNote(f, 3.0, 1.4, 0.12, "triangle"));
+  victoryNote(261.63, 3.0, 1.6, 0.16, "sine");
+}
+
+/* ---- Разочарование: нисходящее «блу-у» ---- */
+function disappointment(){
+  try{
+    ensureAudio();
+    const now=AC.currentTime;
+    const o=AC.createOscillator(), g=AC.createGain(), lp=AC.createBiquadFilter();
+    o.type="sawtooth";
+    o.frequency.setValueAtTime(392, now);
+    o.frequency.exponentialRampToValueAtTime(196, now+0.5);
+    o.frequency.exponentialRampToValueAtTime(110, now+1.0);
+    lp.type="lowpass"; lp.frequency.value=700;
+    g.gain.setValueAtTime(0.0001, now);
+    g.gain.linearRampToValueAtTime(0.20, now+0.06);
+    g.gain.exponentialRampToValueAtTime(0.0001, now+1.1);
+    o.connect(lp); lp.connect(g); g.connect(master);
+    o.start(now); o.stop(now+1.2);
+    setTimeout(()=>beep(247,0.25,"triangle",0.10), 150);
+    setTimeout(()=>beep(185,0.4,"triangle",0.10), 430);
+  }catch(e){}
+}
+
+/* ---- Саундтрек: зацикленный мотив (ГРОМКИЙ) ---- */
+let musicTimer=null, musicStep=0, musicMode="tale";
+
+const TALE_MEL =[220,0,261.63,293.66,0,349.23,329.63,0,293.66,261.63,0,220,0,196,220,0,
+                220,0,261.63,293.66,0,440,392,0,349.23,329.63,293.66,261.63,0,220,0,0];
+const TALE_BASS=[73.42,0,0,0,87.31,0,0,0,98,0,0,0,110,0,0,0,
+                73.42,0,0,0,87.31,0,0,0,98,0,0,0,110,0,87.31,0];
+const DARK_MEL =[146.83,0,0,174.61,0,0,146.83,0,0,0,196,0,174.61,0,0,0,
+                146.83,0,0,130.81,0,0,0,0,164.81,0,146.83,0,0,0,0,0];
+const DARK_BASS=[73.42,0,0,0,0,0,0,0,65.41,0,0,0,0,0,0,0,
+                58.27,0,0,0,0,0,0,0,65.41,0,0,0,0,0,0,0];
+
+function musicNote(f,dur,type,v,when){
+  const o=AC.createOscillator(), g=AC.createGain();
+  o.type=type; o.frequency.value=f;
+  g.gain.setValueAtTime(0,when);
+  g.gain.linearRampToValueAtTime(v,when+0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001,when+dur);
+  o.connect(g); g.connect(master);
+  o.start(when); o.stop(when+dur+0.05);
+}
+function setMusicMode(m){ musicMode=m; }
+function startMusic(){
+  ensureAudio();
+  if(musicTimer) return;
+  musicTimer=setInterval(()=>{
+    if(muted) { musicStep++; return; }
+    const now=AC.currentTime+0.05;
+    const MEL = musicMode==="dark" ? DARK_MEL : TALE_MEL;
+    const BASS= musicMode==="dark" ? DARK_BASS: TALE_BASS;
+    const m=MEL[musicStep%32], b=BASS[musicStep%32];
+    if(m) musicNote(m, musicMode==="dark"?0.8:0.5, "triangle", musicMode==="dark"?0.22:0.24, now);
+    if(b) musicNote(b, 1.1, "sine", 0.30, now);
+    if(musicStep%16===8 && m) musicNote(m*2, 1.3, "sine", 0.08, now);
+    if(musicStep%32===0){
+      musicNote(musicMode==="dark"?146.83:220, 3.2, "sine", 0.10, now);
+      musicNote(musicMode==="dark"?220:329.63, 3.2, "sine", 0.07, now);
+    }
+    musicStep++;
+  }, 280);
+}
+
+/* ---- Озвучка «бе-бе-бебе» (скромнее музыки) ---- */
+function speechBlip(f){
+  const now=AC.currentTime;
+  const o=AC.createOscillator(), g=AC.createGain(), bp=AC.createBiquadFilter();
+  o.type="sine";
+  o.frequency.setValueAtTime(f*1.15, now);
+  o.frequency.exponentialRampToValueAtTime(f, now+0.07);
+  bp.type="bandpass"; bp.frequency.value=900; bp.Q.value=1.2;
+  g.gain.setValueAtTime(0.0001, now);
+  g.gain.linearRampToValueAtTime(0.13, now+0.012);
+  g.gain.exponentialRampToValueAtTime(0.0001, now+0.09);
+  o.connect(bp); bp.connect(g); g.connect(master);
+  o.start(now); o.stop(now+0.12);
+}
+function speakBabe(n){
+  if(muted || !AC) return;
+  const base = 165 + Math.random()*150;
+  for(let i=0;i<n;i++){
+    setTimeout(()=>speechBlip(base*(0.9+Math.random()*0.25)), i*95);
+  }
+}
+
+/* ---- Кнопка звука ---- */
+const muteBtn=$("muteBtn");
+function applyMute(){
+  muteBtn.textContent = muted ? "🔇" : "🔊";
+  if(master) master.gain.value = muted ? 0 : 2.0;
+}
+applyMute();
+muteBtn.addEventListener("click", ()=>{
+  muted=!muted;
+  try{ localStorage.setItem("fq_muted", muted?"1":"0"); }catch(e){}
+  applyMute();
+  if(!muted){ ensureAudio(); beep(520,0.1,"triangle",0.08); startMusic(); }
+});
+
+/* ---- Клик кнопок: тихий, чтобы не забивал музыку ---- */
+function clickTick(){
+  beep(700+Math.random()*250, 0.04, "square", 0.035);
+  setTimeout(()=>beep(480, 0.045, "square", 0.025), 40);
+}
+document.addEventListener("pointerdown", e=>{
+  if(e.target.closest && e.target.closest("button")) clickTick();
+}, true);
+
+/* ================= ПЕЧАТНАЯ МАШИНКА (+ озвучка) ================= */
+function typeHTML(el, html, speed, done, voice){
   const tokens=[];
   let i=0;
   while(i<html.length){
@@ -173,7 +343,7 @@ function typeHTML(el, html, speed, done){
     }
   }
   el.innerHTML=""; el.classList.add("typing");
-  let out="", ti=0, ci=0, finished=false, raf=null, last=0;
+  let out="", ti=0, ci=0, finished=false, raf=null, last=0, wordLen=0;
   function finish(){
     if(finished) return;
     finished=true;
@@ -191,7 +361,18 @@ function typeHTML(el, html, speed, done){
       if(ti>=tokens.length){ finish(); return; }
       const tk=tokens[ti];
       if(tk.tag){ out+=tk.v; ti++; }
-      else if(ci < tk.v.length){ out+=tk.v[ci]; ci++; }
+      else if(ci < tk.v.length){
+        const ch=tk.v[ci];
+        out+=ch; ci++;
+        if(voice && !muted){
+          if(/[а-яёa-z0-9]/i.test(ch)) wordLen++;
+          else if(wordLen>0){
+            const n=Math.min(4, Math.max(1, Math.ceil(wordLen/3) + (Math.random()<0.3?1:0)));
+            speakBabe(n);
+            wordLen=0;
+          }
+        }
+      }
       else { out+=tk.v; ti++; ci=0; }
       el.innerHTML=out;
     }
@@ -505,7 +686,10 @@ let introStarted=false;
 introCv.addEventListener("click", ()=>{
   if(introStarted || $("intro").classList.contains("zoom")) return;
   introStarted=true;
-  beep(392,0.12,"triangle",0.05);
+  ensureAudio();
+  beep(392,0.12,"triangle",0.10);
+  startMusic();
+  setMusicMode("tale");
   $("intro").classList.add("zoom");
   setTimeout(startStory, 2150);
 });
@@ -832,7 +1016,7 @@ function page(html, buttons, ill){
       b.addEventListener("click",fn);
       bs.appendChild(b);
     });
-  });
+  }, true);
 }
 
 function startStory(){
@@ -867,14 +1051,16 @@ function startStory(){
     }
     function guess(ok){
       if(ok){
+        victoryTune();       // победная мелодия!
         page('<span class="cap">ИСПЫТАНИЕ · ОТГАДАНО</span>'+
-          '«Это <em>лягушка</em>!» — объявляешь ты. Толпа ахает. Стражник снимает шляпу: '+
+          '«Это <em>лягушка</em>!» — объявляешь ты. Толпа ахает и аплодирует. Стражник снимает шляпу: '+
           '«Верно, сударь. Проходите — Её Величество ожидает.»',
           [["Войти в зал Королевы", showQueen]], "frogfound");
       } else {
+        disappointment();    // разочарованный вздох
         page('<span class="cap">ИСПЫТАНИЕ · МИМО</span>'+
-          'Стражник хмыкает: «Не то». Придётся сунуть руку снова… '+
-          'Холодная слизь. Ты быстро достаёшь руку.',
+          'Стражник хмыкает: «Не то». В толпе слышится разочарованный вздох. '+
+          'Придётся сунуть руку снова… Холодная слизь. Ты быстро достаёшь руку.',
           [["Попробовать ещё раз", reachIn]], "box");
       }
     }
@@ -964,7 +1150,7 @@ const ROOMS=[
     P(c,158,12,9,12,"#8a6a3a"); P(c,172,14,11,10,"#7a2a2a"); P(c,172,14,11,2,"#9a4a4a"); P(c,188,13,9,11,"#2a4a6a");
   }
 },
-{ name:"Тёмный коридor",
+{ name:"Тёмный коридор",
   glows:[[84,44],[158,44]],
   spots:[
     {id:"s1p", label:"Портрет", x:26, y:38, w:26, h:32},
@@ -1125,6 +1311,7 @@ function updateInv(){
 }
 function startCastle(){
   assignParts(); roomIdx=0; updateInv();
+  setMusicMode("dark");
   show("castle");
   enterRoom(true);
 }
@@ -1193,10 +1380,11 @@ rcv.addEventListener("pointerdown", e=>{
   const pos=roomPos(e); light.x=pos[0]; light.y=pos[1];
   const hit=spotAt(pos[0],pos[1]);
   if(hit) pokeSpot(hit);
+  else beep(180,0.05,"square",0.05); // ткнула в пустоту — глухой стук (тихий)
 });
 
 function pokeSpot(s){
-  beep(300,0.06,"triangle",0.04);
+  beep(300,0.06,"triangle",0.08);
   const msg=$("roomMsg");
   if(s.special==="bed"){
     if(!allFound){ msg.textContent="Спать сейчас? Статуэтка ещё не найдена. Свети свечой и ищи искру."; return; }
@@ -1209,7 +1397,8 @@ function pokeSpot(s){
   if(partMap[key]){
     if(partsFound.includes(partMap[key])){ msg.textContent="Здесь уже пусто."; return; }
     partsFound.push(partMap[key]);
-    beep(660,0.15,"triangle",0.05);
+    beep(660,0.15,"triangle",0.14);
+    setTimeout(()=>beep(880,0.2,"triangle",0.12),120);
     msg.textContent="✦ Ты обыскал " + s.label.toLowerCase() + " и нашёл часть статуэтки: " + partMap[key] + "! Кладёшь её в карман.";
     updateInv();
     if(partsFound.length===PARTS.length){
@@ -1224,7 +1413,7 @@ $("btnPrev").addEventListener("click", ()=>moveRoom(-1));
 $("btnNext").addEventListener("click", ()=>moveRoom(1));
 $("btnTorch").addEventListener("click", ()=>{
   light={x:RW/2,y:RH/2};
-  beep(200,0.1,"sine",0.04);
+  beep(200,0.1,"sine",0.08);
   $("roomMsg").textContent="Ты прикрываешь свечу ладонью от сквозняка.";
 });
 $("btnHint").addEventListener("click", ()=>{
@@ -1238,7 +1427,7 @@ $("btnHint").addEventListener("click", ()=>{
 });
 function moveRoom(dir){
   roomIdx=(roomIdx+dir+ROOMS.length)%ROOMS.length;
-  beep(240,0.08,"triangle",0.03);
+  beep(240,0.08,"triangle",0.07);
   enterRoom(false);
 }
 document.addEventListener("keydown", e=>{
@@ -1280,7 +1469,7 @@ function attachPart(btn,p){
   if(buildParts[key]) return;
   buildParts[key]=true; buildOrder.push(p);
   btn.classList.add("hidden");
-  beep(520+buildOrder.length*60,0.12,"triangle",0.05);
+  beep(520+buildOrder.length*60,0.12,"triangle",0.11);
   const left=PARTS.length-buildOrder.length;
   if(left>0) drawBuildScene("Приставил: "+p+". Осталось частей: "+left+".");
   else {
@@ -1301,7 +1490,7 @@ $("glueBtn").addEventListener("click", ()=>{
       c.fillRect(x,y,2,1);
     }
     $("buildMsg").textContent="Мешаешь клейстер из муки и воды… шов "+n+"… держи крепче…";
-    beep(140+n*20,0.05,"sine",0.02);
+    beep(140+n*20,0.05,"sine",0.05);
     if(n>=6){
       clearInterval(glueTimer);
       $("buildMsg").textContent="Готово! Статуэтка склеилась — но вся в грязи. Отнеси её к воде и отмой.";
@@ -1411,13 +1600,13 @@ function scrub(x,y){
     const pct=Math.max(0, Math.round((1-avg/initialDirt)*100));
     $("washBar").style.width=pct+"%";
     $("washMsg").textContent = tool==="brush" ? "Намыливаешь… пена шипит…" : "Смываешь пену вместе с грязью…";
-    if(Math.random()<0.25) beep(500+Math.random()*300,0.03,"sine",0.02);
+    if(Math.random()<0.25) beep(500+Math.random()*300,0.03,"sine",0.04);
     if(pct>=97 && !washDone){
       washDone=true;
       $("washMsg").textContent="✦ Чиста! Смотри — она сияет! ✦";
-      chord();
+      victoryTune();
       drawWash();
-      setTimeout(showFinal, 1800);
+      setTimeout(showFinal, 2600);
     } else {
       drawWash();
     }
@@ -1433,12 +1622,12 @@ washCv.addEventListener("pointermove", e=>{
 washCv.addEventListener("pointerdown", e=>{
   washing=true; const pos=washPos(e); lastWash=pos;
   scrub(pos[0],pos[1]);
-  if(tool==="can"){ splash=10; beep(300,0.2,"sine",0.03); }
+  if(tool==="can"){ splash=10; beep(300,0.2,"sine",0.06); }
 });
 window.addEventListener("pointerup", ()=>washing=false);
 washCv.addEventListener("pointerleave", ()=>washing=false);
-$("toolBrush").addEventListener("click", ()=>{ tool="brush"; $("toolBrush").classList.add("sel"); $("toolCan").classList.remove("sel"); beep(400,0.05,"square",0.03); });
-$("toolCan").addEventListener("click", ()=>{ tool="can"; $("toolCan").classList.add("sel"); $("toolBrush").classList.remove("sel"); beep(300,0.08,"sine",0.03); });
+$("toolBrush").addEventListener("click", ()=>{ tool="brush"; $("toolBrush").classList.add("sel"); $("toolCan").classList.remove("sel"); beep(400,0.05,"square",0.05); });
+$("toolCan").addEventListener("click", ()=>{ tool="can"; $("toolCan").classList.add("sel"); $("toolBrush").classList.remove("sel"); beep(300,0.08,"sine",0.05); });
 
 /* ================= ФИНАЛ ================= */
 function finalShow(html, buttons){
@@ -1452,10 +1641,11 @@ function finalShow(html, buttons){
       b.addEventListener("click",fn);
       bs.appendChild(b);
     });
-  });
+  }, true);
 }
 function showFinal(){
   finalMode="frog";
+  setMusicMode("tale");
   finalShow(
     '✦ Вы нашли любимую статуэтку Королевы! ✦' +
     '<span class="small">Она отблагодарила вас пятью мешками риса и тремя мешками картошки.</span>',
@@ -1463,19 +1653,20 @@ function showFinal(){
 }
 function showEpilogue(){
   page('<span class="cap">ГЛАВА V · НАГРАДА</span>'+
-    'Наутро ты несёшь сияющую лягушку в зал Королевы. Та в безумной радости обнимает тебя:<br><br>'+
+    'На утро ты несёшь сияющую лягушку в зал Королевы. Та в безумной радости обнимает тебя:<br><br>'+
     '— Будешь ли ты моим рыцарем, о, великий спаситель?',
     [["Склонить колено и согласиться", showEpilogue2]], "reward");
 }
 function showEpilogue2(){
   page('<span class="cap">ГЛАВА VI · РЫЦАРЬ</span>'+
-    'Тебе приносят доспехи, и ты надеваешь их — они сядут как влитые. '+
+    'Тебе приносят доспехи, и ты надеваешь их — они садятся как влитые. '+
     'Вдобавок приносят вознаграждение: пять мешков риса и три мешка картошки. '+
     'Ты забираешь всё, относишь своей семье.',
     [["Вернуться в замок", showTheEnd]], "gear");
 }
 function showTheEnd(){
   finalMode="knight";
+  victoryTune(); // финальная победная мелодия
   finalShow(
     'Теперь ты живёшь у Королевы, совершаешь подвиги и охраняешь замок.' +
     '<span class="small">✦ КОНЕЦ ✦</span>',
